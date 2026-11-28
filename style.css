@@ -1,0 +1,240 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+:root {
+  --fg: #e0e0e0;
+  --fg-dim: #999;
+  --fg-bright: #fff;
+  --accent: #4ec9b0;
+  --prompt: #ffcc00;
+  --cmd: #fff;
+  --bg-overlay: rgba(0, 0, 0, 0.2);
+  --terminal-bg: rgba(0, 0, 0, 0.6);
+  --terminal-border: rgba(255, 255, 255, 0.1);
+  --btn-bg: transparent;
+  --btn-hover: rgba(78, 201, 176, 0.15);
+  --btn-focus: rgba(78, 201, 176, 0.3);
+  --font-mono: 'JetBrains Mono', 'Fira Code', 'Consolas', 'Monaco', 'Andale Mono', monospace;
+  --font-size: 16px;
+  --line-height: 1.6;
+  --gap: 8px;
+  --section-gap: 20px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+html,
+body {
+  height: 100%;
+  width: 100%;
+  overflow-x: hidden;
+}
+
+body {
+  font-family: var(--font-mono);
+  font-size: var(--font-size);
+  line-height: var(--line-height);
+  color: var(--fg);
+  background: #000;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.bg-layer {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+}
+
+.bg-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+
+.bg-overlay {
+  position: absolute;
+  inset: 0;
+  background: var(--bg-overlay);
+  pointer-events: none;
+}
+
+.terminal {
+  position: relative;
+  z-index: 1;
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 24px 20px;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  background: var(--terminal-bg);
+  border-left: 1px solid var(--terminal-border);
+  border-right: 1px solid var(--terminal-border);
+  box-shadow: 0 0 40px rgba(0, 0, 0, 0.5);
+}
+
+.terminal-header {
+  margin-bottom: var(--section-gap);
+}
+
+.terminal-section {
+  margin-bottom: var(--section-gap);
+}
+
+.terminal-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--gap);
+  margin-bottom: var(--gap);
+}
+
+.prompt {
+  color: var(--prompt);
+  user-select: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.command {
+  color: var(--cmd);
+  user-select: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.output-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: calc(1ch + var(--gap));
+}
+
+.output-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--fg);
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+.output-item:hover,
+.output-item:focus {
+  color: var(--accent);
+  outline: none;
+}
+
+.output-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.output-item .name {
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.output-item .desc {
+  color: var(--fg-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.output-item:hover .desc,
+.output-item:focus .desc {
+  color: var(--fg);
+}
+
+.support-btn {
+  appearance: none;
+  border: none;
+  background: var(--btn-bg);
+  color: var(--accent);
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: 1em;
+  padding: 0;
+  cursor: default;
+  transition: color 0.15s ease, background 0.15s ease;
+  user-select: none;
+}
+
+.support-btn:hover {
+  color: var(--fg-bright);
+  background: var(--btn-hover);
+}
+
+.support-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 2px;
+  background: var(--btn-focus);
+}
+
+.support-btn:active {
+  color: var(--fg);
+}
+
+.terminal-footer {
+  margin-top: auto;
+  opacity: 0.5;
+}
+
+@media (max-width: 600px) {
+  :root {
+    --font-size: 14px;
+    --gap: 6px;
+    --section-gap: 16px;
+  }
+
+  .terminal {
+    padding: 16px 12px;
+    border-left: none;
+    border-right: none;
+    box-shadow: none;
+  }
+
+  .output-list {
+    padding-left: calc(1ch + var(--gap));
+  }
+
+  .output-item {
+    gap: 8px;
+  }
+}
+
+@media (max-width: 400px) {
+  :root {
+    --font-size: 13px;
+  }
+}
+
+@media (prefers-contrast: high) {
+  :root {
+    --fg: #fff;
+    --fg-dim: #ccc;
+    --accent: #0ff;
+    --prompt: #ff0;
+    --terminal-bg: rgba(0, 0, 0, 0.8);
+  }
+}
