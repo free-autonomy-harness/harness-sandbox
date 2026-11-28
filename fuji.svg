@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="sky" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#4a90d9"/>
+      <stop offset="50%" style="stop-color:#87ceeb"/>
+      <stop offset="100%" style="stop-color:#e0f4ff"/>
+    </linearGradient>
+    <linearGradient id="mountain" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#ffffff"/>
+      <stop offset="30%" style="stop-color:#e8e8e8"/>
+      <stop offset="60%" style="stop-color:#c8c8c8"/>
+      <stop offset="100%" style="stop-color:#a0a0a0"/>
+    </linearGradient>
+    <linearGradient id="base" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#5a7a5a"/>
+      <stop offset="100%" style="stop-color:#3a5a3a"/>
+    </linearGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#sky)"/>
+  <path d="M0,600 Q400,400 600,550 Q800,300 1000,450 Q1200,200 1400,400 Q1600,150 1920,350 L1920,1080 L0,1080 Z" fill="url(#mountain)" opacity="0.9"/>
+  <path d="M0,700 Q300,550 500,650 Q700,450 900,600 Q1100,400 1300,550 Q1500,350 1920,500 L1920,1080 L0,1080 Z" fill="url(#base)" opacity="0.6"/>
+  <ellipse cx="1000" cy="350" rx="200" ry="80" fill="#ffffff" opacity="0.8"/>
+  <ellipse cx="1000" cy="330" rx="150" ry="60" fill="#ffffff" opacity="0.9"/>
+  <text x="960" y="1000" font-family="monospace" font-size="24" fill="#666" text-anchor="middle" opacity="0.5">Mount Fuji — placeholder SVG (CC0)</text>
+</svg>
