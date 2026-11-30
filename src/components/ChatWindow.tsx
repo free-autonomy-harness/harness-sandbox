@@ -85,7 +85,7 @@ export function ChatWindow() {
       });
       setComposerValue('');
       const chat = chats.find((c) => c.id === chatId) ?? { messages: [] };
-      streamAssistant([...(chat.messages ?? []), userMessage]);
+      streamAssistant(chatId!, [...(chat.messages ?? []), userMessage]);
     },
     [activeChatId, chats, dispatch],
   );
@@ -101,7 +101,7 @@ export function ChatWindow() {
     const chat = chats.find((c) => c.id === activeChatId);
     const lastUser = chat?.messages.slice().reverse().find((m) => m.role === 'user');
     if (lastUser) {
-      streamAssistant(chat?.messages ?? []);
+      streamAssistant(activeChatId, chat?.messages ?? []);
     }
   }, [activeChatId, chats, dispatch]);
 
@@ -113,11 +113,11 @@ export function ChatWindow() {
     });
     setComposerValue(content);
     const chat = chats.find((c) => c.id === activeChatId);
-    streamAssistant(chat?.messages ?? []);
+    streamAssistant(activeChatId, chat?.messages ?? []);
   }, [activeChatId, chats, dispatch]);
 
   const streamAssistant = useCallback(
-    (messages: Message[]) => {
+    (chatId: string, messages: Message[]) => {
       if (abortRef.current) abortRef.current.abort();
       const controller = createAbortController();
       abortRef.current = controller;
@@ -131,7 +131,7 @@ export function ChatWindow() {
       };
       dispatch({
         type: 'STREAM_START',
-        payload: { chatId: activeChatId ?? '', message: assistantMessage },
+        payload: { chatId, message: assistantMessage },
       });
 
       streamChat(messages, {
@@ -140,11 +140,11 @@ export function ChatWindow() {
         onChunk: (text) => {
           dispatch({
             type: 'STREAM_CHUNK',
-            payload: { chatId: activeChatId ?? '', content: text },
+            payload: { chatId, content: text },
           });
         },
         onEnd: () => {
-          dispatch({ type: 'STREAM_END', payload: { chatId: activeChatId ?? '' } });
+          dispatch({ type: 'STREAM_END', payload: { chatId } });
           abortRef.current = null;
           scrollToBottom();
         },
@@ -155,16 +155,16 @@ export function ChatWindow() {
         signal: controller.signal,
       });
     },
-    [activeChatId, dispatch, temperature, systemPrompt, scrollToBottom],
+    [dispatch, temperature, systemPrompt, scrollToBottom],
   );
 
   const handleErrorRetry = useCallback(() => {
     dispatch({ type: 'SET_ERROR', payload: null });
     if (activeChat) {
       const lastUser = activeChat.messages.slice().reverse().find((m) => m.role === 'user');
-      if (lastUser) streamAssistant(activeChat.messages);
+      if (lastUser) streamAssistant(activeChatId!, activeChat.messages);
     }
-  }, [activeChat, dispatch, streamAssistant]);
+  }, [activeChatId, activeChat, dispatch, streamAssistant]);
 
   useKeyboardShortcuts({
     onNewChat: handleNewChat,
