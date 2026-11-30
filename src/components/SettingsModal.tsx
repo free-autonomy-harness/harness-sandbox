@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Sun, Moon, Monitor, Smartphone, Info, SlidersHorizontal } from 'lucide-react';
+import { Sun, Moon, Monitor, X, Info, SlidersHorizontal } from 'lucide-react';
 import { Button } from '@/components/Button';
 import { cn } from '@/lib/utils';
 
@@ -59,7 +59,7 @@ export function SettingsModal({
             Settings
           </h3>
           <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close settings">
-            <Smartphone className="w-4 h-4" />{" "}
+            <X className="w-4 h-4" />
           </Button>
         </div>
 

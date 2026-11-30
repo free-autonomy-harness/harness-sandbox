@@ -1,6 +1,5 @@
 'use client';
 
-import { useCallback, useState } from 'react';
 import { Trash2, Pencil, Copy, RotateCw } from 'lucide-react';
 import { Button } from '@/components/Button';
 import { MarkdownRenderer } from '@/services/markdown';
@@ -55,12 +54,9 @@ export function MessageBubble({
   onRegenerate,
   onEdit,
 }: MessageBubbleProps) {
-  const [open, setOpen] = useState(false);
   const isAssistant = message.role === 'assistant';
   const isUser = message.role === 'user';
   const streaming = message.status === 'streaming';
-
-  const toggle = useCallback(() => setOpen((o) => !o), []);
 
   const align = isUser ? 'flex-end' : 'flex-start';
   const bubble = isUser
@@ -69,7 +65,7 @@ export function MessageBubble({
 
   return (
     <div className={cn('flex w-full mb-6', isUser ? 'justify-end' : 'justify-start')}>
-      <div className={cn('max-w-[840px] w-full flex flex-col', isUser ? 'items-end' : 'items-start')}>
+      <div className={cn('group max-w-[840px] w-full flex flex-col', isUser ? 'items-end' : 'items-start')}>
         <div
           className={cn(
             'relative rounded-xl px-4 py-3 text-sm leading-relaxed shadow-sm min-w-[120px]',
@@ -86,12 +82,7 @@ export function MessageBubble({
             <span className="ml-1 inline animate-pulse text-accent">▋</span>
           )}
         </div>
-        <div
-          className={cn(
-            'absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity flex gap-1',
-            'group',
-          )}
-        >
+        <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity flex gap-1">
           <MessageActions
             message={message}
             chatId={chatId}

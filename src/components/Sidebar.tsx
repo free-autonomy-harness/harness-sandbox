@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useState } from 'react';
-import { Plus, Trash2, Pencil, Check, X, ChevronRight } from 'lucide-react';
+import { Plus, Trash2, Pencil, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/Button';
 import { cn } from '@/lib/utils';
 
@@ -17,17 +17,14 @@ interface SidebarProps {
   onToggle: () => void;
 }
 
-interface RenameDialogProps {
+function RenameDialog({ open, chatId, currentTitle, onSave, onClose }: {
   open: boolean;
   chatId: string;
   currentTitle: string;
   onSave: (id: string, title: string) => void;
   onClose: () => void;
-}
-
-function RenameDialog({ open, chatId, currentTitle, onSave, onClose }: RenameDialogProps) {
+}) {
   const [value, setValue] = useState(currentTitle);
-  const [confirm, setConfirm] = useState(false);
 
   if (!open) return null;
 
@@ -41,6 +38,7 @@ function RenameDialog({ open, chatId, currentTitle, onSave, onClose }: RenameDia
           className="w-full mb-4 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text focus-visible:ring-2 focus-visible:ring-accent"
           value={value}
           onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && value.trim() && onSave(chatId, value.trim())}
         />
         <div className="flex justify-end gap-2">
           <Button variant="ghost" size="sm" onClick={onClose}>
@@ -94,7 +92,7 @@ export function Sidebar({
   onOpenSettings,
   onToggle,
 }: SidebarProps) {
-  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
 
   const handleDelete = useCallback(
@@ -104,6 +102,14 @@ export function Sidebar({
       }
     },
     [onDelete],
+  );
+
+  const handleRenameSave = useCallback(
+    (id: string, title: string) => {
+      onRename(id, title);
+      setRenaming(null);
+    },
+    [onRename],
   );
 
   return (
@@ -128,42 +134,22 @@ export function Sidebar({
         ) : (
           chats.map((chat) => {
             const active = chat.id === activeChatId;
-            const renamingThis = renaming === chat.id;
             return (
               <div key={chat.id} className="relative group">
-                {!renamingThis ? (
-                  <button
-                    type="button"
-                    onClick={() => onSelect(chat.id)}
-                    className={cn(
-                      'w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors',
-                      active
-                        ? 'bg-accent text-white'
-                        : 'text-text-secondary hover:bg-surface hover:text-text',
-                    )}
-                  >
-                    <div className="flex-1 truncate">{chat.title}</div>
-                    <ChevronRight className="w-3 h-3 shrink-0 opacity-0 group-hover:opacity-100" />
-                  </button>
-                ) : null}
-
-                {renamingThis && (
-                  <div className="flex gap-2">
-                    <input
-                      autoFocus
-                      defaultValue={chat.title}
-                      className="flex-1 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text focus-visible:ring-2 focus-visible:ring-accent"
-                    />
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setRenaming(null)}
-                      aria-label="Cancel rename"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </Button>
-                  </div>
-                )}
+                <button
+                  type="button"
+                  onClick={() => onSelect(chat.id)}
+                  className={cn(
+                    'w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors',
+                    active
+                      ? 'bg-accent text-white'
+                      : 'text-text-secondary hover:bg-surface hover:text-text',
+                  )}
+                  aria-current={active ? 'page' : undefined}
+                >
+                  <div className="flex-1 truncate">{chat.title}</div>
+                  <ChevronRight className="w-3 h-3 shrink-0 opacity-0 group-hover:opacity-100" />
+                </button>
 
                 <div className="absolute inset-0 flex items-end justify-end pr-1 opacity-0 group-hover:opacity-100 transition-opacity">
                   <Button
@@ -171,7 +157,7 @@ export function Sidebar({
                     size="sm"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setRenaming(chat.id);
+                      setRenaming({ id: chat.id, title: chat.title });
                     }}
                     aria-label="Rename"
                   >
@@ -195,9 +181,22 @@ export function Sidebar({
         )}
       </div>
 
-      <div className="h-10 border-t border-border bg-surface flex items-center justify-center px-4 text-xs text-text-secondary">
+      <RenameDialog
+        open={!!renaming}
+        chatId={renaming?.id ?? ''}
+        currentTitle={renaming?.title ?? ''}
+        onSave={handleRenameSave}
+        onClose={() => setRenaming(null)}
+      />
+
+      <Button
+        variant="ghost"
+        size="sm"
+        className="w-full justify-start px-4 text-xs text-text-secondary hover:text-text"
+        onClick={onOpenSettings}
+      >
         Settings
-      </div>
+      </Button>
     </aside>
   );
 }

@@ -60,7 +60,18 @@ export function ChatWindow() {
 
   const handleSend = useCallback(
     (content: string) => {
-      if (!activeChatId) return;
+      let chatId = activeChatId;
+      if (!chatId) {
+        const chat: Chat = {
+          id: crypto.randomUUID?.() ?? `${Date.now()}`,
+          title: 'New chat',
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          messages: [],
+        };
+        dispatch({ type: 'CREATE_CHAT', payload: chat });
+        chatId = chat.id;
+      }
       const userMessage: Message = {
         id: crypto.randomUUID?.() ?? `${Date.now()}`,
         role: 'user',
@@ -70,12 +81,13 @@ export function ChatWindow() {
       };
       dispatch({
         type: 'ADD_USER_MESSAGE',
-        payload: { chatId: activeChatId, message: userMessage },
+        payload: { chatId: chatId!, message: userMessage },
       });
       setComposerValue('');
-      streamAssistant([...(activeChat?.messages ?? []), userMessage]);
+      const chat = chats.find((c) => c.id === chatId) ?? { messages: [] };
+      streamAssistant([...(chat.messages ?? []), userMessage]);
     },
-    [activeChatId, activeChat?.messages, dispatch],
+    [activeChatId, chats, dispatch],
   );
 
   const handleStop = useCallback(() => {
@@ -188,9 +200,92 @@ export function ChatWindow() {
             dispatch({ type: 'SET_PREFERENCES', payload: { temperature: v } })
           }
         />
-        <div className="flex-1 flex items-center justify-center px-6">
-          <EmptyState onSelectStarter={handleSend} />
-        </div>
+        {isMobile ? (
+          <>
+            <header className="sticky top-0 z-20 h-12 items-center justify-between px-3 border-b border-border bg-surface/95 backdrop-blur">
+              <Button variant="ghost" size="sm" onClick={handleToggleSidebar} aria-label="Open chat history">
+                <Menu className="w-5 h-5" />
+              </Button>
+              <span className="text-sm font-semibold text-text">New chat</span>
+              <Button variant="ghost" size="sm" onClick={() => setSettingsOpen(true)} aria-label="Settings">
+                <Settings className="w-4 h-4" />
+              </Button>
+            </header>
+
+            {sidebarOpen && (
+              <div className="fixed inset-0 z-30 bg-black/40 backdrop-blur-sm" onClick={handleToggleSidebar} />
+            )}
+
+            <Sidebar
+              chats={chats}
+              activeChatId={activeChatId}
+              sidebarOpen={sidebarOpen}
+              onNewChat={handleNewChat}
+              onSelect={handleSelect}
+              onDelete={handleDelete}
+              onRename={handleRename}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onToggle={handleToggleSidebar}
+            />
+
+            <main className="flex-1 flex items-center justify-center px-6">
+              <EmptyState onSelectStarter={handleSend} />
+            </main>
+
+            <Composer
+              value={composerValue}
+              onChange={setComposerValue}
+              onSend={handleSend}
+              onStop={handleStop}
+              disabled={isStreaming}
+              streaming={isStreaming}
+            />
+          </>
+        ) : (
+          <>
+            <div className="flex h-full">
+              <Sidebar
+                chats={chats}
+                activeChatId={activeChatId}
+                sidebarOpen={sidebarOpen}
+                onNewChat={handleNewChat}
+                onSelect={handleSelect}
+                onDelete={handleDelete}
+                onRename={handleRename}
+                onOpenSettings={() => setSettingsOpen(true)}
+                onToggle={handleToggleSidebar}
+              />
+              <main className="flex-1 flex flex-col min-w-0">
+                <header className="h-14 border-b border-border bg-surface/80 backdrop-blur px-6 flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <Button variant="ghost" size="sm" onClick={handleToggleSidebar} aria-label="Toggle sidebar">
+                      <span className="sr-only">Toggle sidebar</span>
+                    </Button>
+                    <h1 className="text-base font-semibold text-text text-balance">New chat</h1>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button variant="ghost" size="sm" onClick={() => setSettingsOpen(true)} aria-label="Settings">
+                      <Settings className="w-4 h-4" />
+                    </Button>
+                  </div>
+                </header>
+
+                <div className="flex-1 flex items-center justify-center px-4 sm:px-6 py-6">
+                  <EmptyState onSelectStarter={handleSend} />
+                </div>
+              </main>
+            </div>
+
+            <Composer
+              value={composerValue}
+              onChange={setComposerValue}
+              onSend={handleSend}
+              onStop={handleStop}
+              disabled={isStreaming}
+              streaming={isStreaming}
+            />
+          </>
+        )}
       </div>
     );
   }
@@ -347,7 +442,7 @@ export function ChatWindow() {
               <div className="h-12" />
             )}
             {userScrolled && (
-              <ScrollToBottom visible onClick={scrollToBottom} reducedMotion={false} />
+              <ScrollToBottom visible onClick={scrollToBottom} />
             )}
           </>
         )}
