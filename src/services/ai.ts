@@ -8,9 +8,11 @@ export interface ChatOptions {
   onEnd: () => void;
   onError: (message: string) => void;
   signal?: AbortSignal;
+  maxRetries?: number;
 }
 
 const DEFAULT_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b';
+const DEFAULT_MAX_RETRIES = 3;
 
 function apiBase(): string {
   const env = (import.meta as { env?: { VITE_API_URL?: string } }).env;
@@ -19,6 +21,10 @@ function apiBase(): string {
     return base.replace(/\/+$/, '');
   }
   return '';
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export async function streamChat(
@@ -33,6 +39,7 @@ export async function streamChat(
     onEnd,
     onError,
     signal,
+    maxRetries = DEFAULT_MAX_RETRIES,
   } = opts;
 
   const url = `${apiBase()}/api/chat`;
@@ -50,67 +57,86 @@ export async function streamChat(
   let localController: AbortController | undefined;
   const ctrlSignal = signal ?? (localController = new AbortController()).signal;
 
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: ctrlSignal,
-    });
+  let lastError: unknown = null;
 
-    if (!res.ok) {
-      let msg = `Request failed (${res.status})`;
-      try {
-        const json = await res.json();
-        msg = json?.error?.message ?? json?.error ?? res.statusText;
-      } catch {
-        msg = res.statusText;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: ctrlSignal,
+      });
+
+      if (!res.ok) {
+        let msg = `Request failed (${res.status})`;
+        try {
+          const json = await res.json();
+          msg = json?.error?.message ?? json?.error ?? res.statusText;
+        } catch {
+          msg = res.statusText;
+        }
+        if (res.status === 401) {
+          onError('Invalid API key. Configure the API key on the server and retry.');
+          return;
+        } else if (res.status === 429) {
+          if (attempt < maxRetries) {
+            await sleep(Math.min(1000 * 2 ** attempt, 30000));
+            continue;
+          }
+          onError('Rate limit exceeded. Please try again later.');
+          return;
+        } else if (res.status >= 500 && attempt < maxRetries) {
+          await sleep(Math.min(1000 * 2 ** attempt, 30000));
+          continue;
+        } else {
+          onError(msg);
+          return;
+        }
       }
-      if (res.status === 401) {
-        onError('Invalid API key. Configure the API key on the server and retry.');
-      } else if (res.status === 429) {
-        onError('Rate limit exceeded. Please try again later.');
-      } else {
-        onError(msg);
+
+      if (!res.body) {
+        onError('No response body received.');
+        return;
       }
+
+      const stream = res.body.pipeThrough(new TextDecoderStream());
+      const reader = stream.getReader();
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += value;
+        let idx;
+        while ((idx = buffer.indexOf('\n\n')) !== -1) {
+          const block = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 2);
+          parseSseBlock(block, onChunk);
+        }
+      }
+
+      if (buffer.trim()) {
+        parseSseBlock(buffer, onChunk);
+      }
+
+      onEnd();
+      return;
+    } catch (err: any) {
+      lastError = err;
+      if (err?.name === 'AbortError') {
+        return;
+      }
+      if (attempt < maxRetries) {
+        await sleep(Math.min(1000 * 2 ** attempt, 30000));
+        continue;
+      }
+      onError(err?.message ?? 'Network error. Check your connection and retry.');
       return;
     }
-
-    if (!res.body) {
-      onError('No response body received.');
-      return;
-    }
-
-    const stream = res.body.pipeThrough(new TextDecoderStream());
-    const reader = stream.getReader();
-    let buffer = '';
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += value;
-      let idx;
-      while ((idx = buffer.indexOf('\n\n')) !== -1) {
-        const block = buffer.slice(0, idx);
-        buffer = buffer.slice(idx + 2);
-        parseSseBlock(block, onChunk);
-      }
-    }
-
-    if (buffer.trim()) {
-      parseSseBlock(buffer, onChunk);
-    }
-
-    onEnd();
-  } catch (err: any) {
-    if (err?.name === 'AbortError') {
-      // Stream aborted by the user (Stop). Preserve partial output; not an error.
-      return;
-    }
-    onError(err?.message ?? 'Network error. Check your connection and retry.');
-  } finally {
-    localController = undefined;
   }
+
+  onError(lastError instanceof Error ? lastError.message : 'Request failed after retries.');
 }
 
 function parseSseBlock(block: string, onChunk: (content: string) => void): void {

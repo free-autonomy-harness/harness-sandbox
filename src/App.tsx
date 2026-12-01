@@ -1,11 +1,13 @@
-import { useEffect } from 'react';
 import { ChatProvider } from '@/store/chatStore';
 import { ChatWindow } from '@/components/ChatWindow';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 
 export default function App() {
   return (
-    <ChatProvider>
-      <ChatWindow />
-    </ChatProvider>
+    <ErrorBoundary>
+      <ChatProvider>
+        <ChatWindow />
+      </ChatProvider>
+    </ErrorBoundary>
   );
 }
