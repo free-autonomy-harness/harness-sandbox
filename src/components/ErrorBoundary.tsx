@@ -1,6 +1,4 @@
-'use client';
-
-import React, { Component, ReactNode } from 'react';
+import React, { Component, type ReactNode } from 'react';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -12,10 +10,7 @@ interface ErrorBoundaryState {
 }
 
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
-  constructor(props: ErrorBoundaryProps) {
-    super(props);
-    this.state = { error: null };
-  }
+  state: ErrorBoundaryState = { error: null };
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return { error };
@@ -27,29 +22,20 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   render() {
     if (this.state.error) {
-      const { fallback } = this.props;
-      if (fallback) {
-        return React.createElement(fallback, {
-          error: this.state.error,
-          reset: this.handleReset,
-        });
-      }
+      const Fallback = this.props.fallback;
+      if (Fallback) return <Fallback error={this.state.error} reset={this.handleReset} />;
       return (
-        <div role="alert" aria-live="polite" className="flex flex-col items-center justify-center p-4 text-center">
-          <h3 className="text-base font-semibold text-error mb-2">
-            Что-то пошло не так
-          </h3>
-          <p className="text-sm text-text-secondary mb-4">
-            {this.state.error.message}
-          </p>
+        <main role="alert" aria-live="assertive" className="flex min-h-dvh flex-col items-center justify-center bg-bg p-6 text-center text-text">
+          <h1 className="mb-2 text-xl font-semibold text-error">Something went wrong</h1>
+          <p className="mb-5 max-w-lg text-sm text-text-secondary">{this.state.error.message}</p>
           <button
             type="button"
             onClick={this.handleReset}
-            className="px-4 py-2 rounded-lg border border-border bg-surface text-sm text-accent hover:bg-accent-hover hover:text-white transition-colors"
+            className="rounded-lg bg-accent-fill px-4 py-2 text-sm text-white hover:bg-accent-fill-hover focus-visible:ring-2 focus-visible:ring-accent"
           >
-            Попробовать снова
+            Try again
           </button>
-        </div>
+        </main>
       );
     }
     return this.props.children;

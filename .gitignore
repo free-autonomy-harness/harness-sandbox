@@ -8,7 +8,6 @@ build/
 
 # Vite
 dist-ssr/
-*.local
 
 # Environment files
 .env
@@ -34,6 +33,12 @@ pnpm-debug.log*
 
 # Testing
 coverage/
+playwright-report/
+test-results/
+
+# Harness protocol files
+harness-subagent-request.json
+harness-subagent-response.json
 
 # Misc
 *.tsbuildinfo

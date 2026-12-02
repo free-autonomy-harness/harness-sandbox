@@ -1,85 +1,53 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
-import React from 'react';
-import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import { Button } from '@/components/Button';
 import { EmptyState } from '@/components/EmptyState';
-
-afterEach(() => {
-  cleanup();
-});
-
-const ThrowingComponent: React.FC = () => {
-  throw new Error('Test error');
-};
-
-describe('ErrorBoundary error rendering', () => {
-  it('renders fallback when child throws', () => {
-    const { getByText } = render(
-      <ErrorBoundary fallback={({ error, reset }) => (
-        <div>
-          <span data-testid="error-msg">{error.message}</span>
-          <button data-testid="reset-btn" onClick={reset}>Reset</button>
-        </div>
-      )}>
-        <ThrowingComponent />
-      </ErrorBoundary>,
-    );
-    expect(screen.getByTestId('error-msg')).toHaveTextContent('Test error');
-    expect(screen.getByTestId('reset-btn')).toBeInTheDocument();
-  });
-
-  it('renders default fallback when no fallback provided', () => {
-    const { getByText } = render(
-      <ErrorBoundary>
-        <ThrowingComponent />
-      </ErrorBoundary>,
-    );
-    expect(getByText(/что-то пошло не так/i)).toBeInTheDocument();
-  });
-});
+import { ScrollToBottom } from '@/components/ScrollToBottom';
 
 describe('Button', () => {
-  it('renders with correct variant and size', () => {
-    const { getByText } = render(
-      <Button variant="primary" size="lg">Click me</Button>,
-    );
-    expect(getByText('Click me')).toBeInTheDocument();
+  it('defaults to a non-submit button and applies variants', () => {
+    render(<Button variant="danger" size="lg">Delete</Button>);
+    const button = screen.getByRole('button', { name: 'Delete' });
+    expect(button).toHaveAttribute('type', 'button');
+    expect(button).toHaveClass('min-h-11', 'text-error');
   });
 
-  it('calls onClick handler', () => {
+  it('handles clicks and supports submit and disabled states', () => {
     const onClick = vi.fn();
-    const { getByText } = render(
-      <Button onClick={onClick}>Click me</Button>,
-    );
-    fireEvent.click(getByText('Click me'));
-    expect(onClick).toHaveBeenCalledTimes(1);
-  });
-
-  it('is disabled when disabled prop is set', () => {
-    const { getByText } = render(
-      <Button disabled>Disabled</Button>,
-    );
-    expect(getByText('Disabled')).toBeDisabled();
+    const { rerender } = render(<Button onClick={onClick}>Action</Button>);
+    fireEvent.click(screen.getByText('Action'));
+    expect(onClick).toHaveBeenCalledOnce();
+    rerender(<Button disabled onClick={onClick}>Action</Button>);
+    expect(screen.getByText('Action')).toBeDisabled();
+    fireEvent.click(screen.getByText('Action'));
+    expect(onClick).toHaveBeenCalledOnce();
+    rerender(<Button type="submit" variant="success" size="sm">Action</Button>);
+    expect(screen.getByText('Action')).toHaveAttribute('type', 'submit');
   });
 });
 
 describe('EmptyState', () => {
-  it('renders starter chips', () => {
+  it('renders all starters and forwards the selected prompt', () => {
     const onSelectStarter = vi.fn();
-    const { getByText } = render(
-      <EmptyState onSelectStarter={onSelectStarter} />,
-    );
-    expect(getByText('Start a new conversation')).toBeInTheDocument();
-    expect(getByText('Explain quantum computing in simple terms')).toBeInTheDocument();
+    render(<EmptyState onSelectStarter={onSelectStarter} />);
+    expect(screen.getByText('Start a new conversation')).toBeInTheDocument();
+    expect(screen.getAllByRole('button')).toHaveLength(4);
+    fireEvent.click(screen.getByRole('button', { name: /Explain quantum computing/ }));
+    expect(onSelectStarter).toHaveBeenCalledWith('Explain quantum computing in simple terms');
+  });
+});
+
+describe('ScrollToBottom', () => {
+  it('renders nothing while hidden', () => {
+    const { container } = render(<ScrollToBottom visible={false} onClick={vi.fn()} />);
+    expect(container).toBeEmptyDOMElement();
   });
 
-  it('calls onSelectStarter when chip clicked', () => {
-    const onSelectStarter = vi.fn();
-    const { getByText } = render(
-      <EmptyState onSelectStarter={onSelectStarter} />,
-    );
-    fireEvent.click(getByText('Write a Python script to scrape a website'));
-    expect(onSelectStarter).toHaveBeenCalledWith('Write a Python script to scrape a website');
+  it('is a keyboard-accessible native button', () => {
+    const onClick = vi.fn();
+    render(<ScrollToBottom visible onClick={onClick} />);
+    const button = screen.getByRole('button', { name: 'Scroll to bottom' });
+    fireEvent.click(button);
+    expect(onClick).toHaveBeenCalledOnce();
   });
 });

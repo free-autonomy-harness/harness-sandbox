@@ -1,47 +1,53 @@
-import { describe, it, expect, afterEach } from 'vitest';
-import { render, cleanup } from '@testing-library/react';
-import React from 'react';
+import { render, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
 import { MarkdownRenderer } from '@/services/markdown';
 
-afterEach(() => {
-  cleanup();
-});
-
 describe('MarkdownRenderer', () => {
-  it('renders plain text', () => {
-    const { getByText } = render(
-      React.createElement(MarkdownRenderer, { content: 'Hello world' }),
+  it('renders text, emphasis, lists and safe external links', () => {
+    const { container } = render(
+      <MarkdownRenderer content={'**bold**\n\n- one\n- two\n\n[link](https://example.com)'} />,
     );
-    expect(getByText('Hello world')).toBeInTheDocument();
+    expect(container.querySelector('strong')).toHaveTextContent('bold');
+    expect(container.querySelectorAll('li')).toHaveLength(2);
+    const link = screen.getByRole('link', { name: 'link' });
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noreferrer noopener');
   });
 
-  it('renders bold text', () => {
+  it('renders GFM tables and strikethrough', () => {
     const { container } = render(
-      React.createElement(MarkdownRenderer, { content: '**bold**' }),
+      <MarkdownRenderer content={'~~old~~\n\n| Name | Value |\n| --- | --- |\n| A | 1 |'} />,
     );
-    expect(container.querySelector('strong')).toBeInTheDocument();
+    expect(container.querySelector('del')).toHaveTextContent('old');
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Data table' })).toBeInTheDocument();
   });
 
-  it('renders code blocks', () => {
+  it('renders block and inline code distinctly', () => {
     const { container } = render(
-      React.createElement(MarkdownRenderer, { content: '```js\nconst x = 1;\n```' }),
+      <MarkdownRenderer content={'Use `npm test`.\n\n```ts\nconst x = 1;\n```'} />,
     );
-    expect(container.querySelector('code')).toBeInTheDocument();
+    expect(screen.getByText('npm test')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy code' })).toBeInTheDocument();
+    expect(container.querySelectorAll('pre')).toHaveLength(1);
   });
 
-  it('renders links', () => {
-    const { container } = render(
-      React.createElement(MarkdownRenderer, { content: '[link](https://example.com)' }),
-    );
-    const link = container.querySelector('a');
-    expect(link).toBeInTheDocument();
-    expect(link).toHaveAttribute('href', 'https://example.com');
+  it('renders inline and display LaTeX', () => {
+    const { container } = render(<MarkdownRenderer content={'Euler: $e^{i\\pi}+1=0$\n\n$$\nx^2 + y^2\n$$'} />);
+    expect(container.querySelectorAll('.katex').length).toBeGreaterThan(0);
+    expect(container.querySelector('.katex-display')).toBeInTheDocument();
   });
 
-  it('handles empty content', () => {
+  it('does not inject raw HTML and handles malformed math gracefully', () => {
     const { container } = render(
-      React.createElement(MarkdownRenderer, { content: '' }),
+      <MarkdownRenderer content={'<img src=x onerror="alert(1)">\n\n$\\invalidcommand{$'} />,
     );
-    expect(container).toBeInTheDocument();
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('.katex-error, .katex')).not.toBeNull();
+  });
+
+  it('renders empty content without crashing', () => {
+    const { container } = render(<MarkdownRenderer content="" />);
+    expect(container.querySelector('.markdown')).toBeEmptyDOMElement();
   });
 });

@@ -1,452 +1,321 @@
-'use client';
-
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useChat } from '@/store/chatStore';
-import { Sidebar } from '@/components/Sidebar';
+import { AlertCircle, Menu, Plus, Settings, Square } from 'lucide-react';
+import { Button } from '@/components/Button';
 import { Composer } from '@/components/Composer';
-import { MessageBubble } from '@/components/MessageBubble';
 import { EmptyState } from '@/components/EmptyState';
+import { MessageBubble } from '@/components/MessageBubble';
 import { ScrollToBottom } from '@/components/ScrollToBottom';
 import { SettingsModal } from '@/components/SettingsModal';
+import { Sidebar } from '@/components/Sidebar';
+import { DEFAULT_MODEL } from '@/constants';
 import { useAutoScroll, useKeyboardShortcuts, useMediaQuery } from '@/hooks';
-import { Menu, StopCircle, Settings } from 'lucide-react';
-import { Button } from '@/components/Button';
-import type { Message, Chat } from '@/types';
+import { copyText, createId } from '@/lib/utils';
 import { createAbortController, streamChat } from '@/services/ai';
+import { useChat } from '@/store/chatStore';
+import type { Chat, Message } from '@/types';
+
+interface ActiveStream {
+  chatId: string;
+  messageId: string;
+  controller: AbortController;
+}
+
+function newChat(): Chat {
+  const now = Date.now();
+  return { id: createId(), title: 'New chat', createdAt: now, updatedAt: now, messages: [] };
+}
 
 export function ChatWindow() {
   const {
     state: { chats, activeChatId, preferences, isStreaming, error },
     dispatch,
   } = useChat();
-
-  const { theme, sidebarOpen, systemPrompt, temperature } = preferences;
-  const messagesContainerRef = useRef<HTMLDivElement>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const { theme, systemPrompt, temperature, model } = preferences;
+  const isMobile = useMediaQuery('(max-width: 767px)');
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [composerValue, setComposerValue] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const messagesContainerRef = useRef<HTMLElement>(null);
+  const activeStreamRef = useRef<ActiveStream | null>(null);
 
-  const isMobile = useMediaQuery('(max-width: 767px)');
+  const activeChat = chats.find((chat) => chat.id === activeChatId) ?? null;
+  const sidebarOpen = isMobile ? mobileSidebarOpen : preferences.sidebarOpen;
+  const lastMessage = activeChat?.messages[activeChat.messages.length - 1];
+  const { userScrolled, scrollToBottom } = useAutoScroll(
+    messagesContainerRef,
+    isStreaming,
+    lastMessage?.content,
+    activeChatId,
+  );
 
-  const activeChat: Chat | null = chats.find((c) => c.id === activeChatId) ?? null;
+  const stopActiveStream = useCallback(() => {
+    const active = activeStreamRef.current;
+    if (!active) return;
+    active.controller.abort();
+    activeStreamRef.current = null;
+    dispatch({
+      type: 'STREAM_ABORT',
+      payload: { chatId: active.chatId, messageId: active.messageId },
+    });
+  }, [dispatch]);
 
-  const { userScrolled, scrollToBottom } = useAutoScroll(messagesContainerRef, isStreaming);
+  useEffect(() => () => activeStreamRef.current?.controller.abort(), []);
+
+  const closeMobileSidebar = useCallback(() => {
+    if (isMobile) setMobileSidebarOpen(false);
+  }, [isMobile]);
+
+  const handleToggleSidebar = useCallback(() => {
+    if (isMobile) setMobileSidebarOpen((open) => !open);
+    else dispatch({ type: 'TOGGLE_SIDEBAR' });
+  }, [dispatch, isMobile]);
+
+  const streamAssistant = useCallback((chatId: string, messages: Message[]) => {
+    stopActiveStream();
+    const controller = createAbortController();
+    const assistantMessage: Message = {
+      id: createId(),
+      role: 'assistant',
+      content: '',
+      timestamp: Date.now(),
+      status: 'streaming',
+    };
+    activeStreamRef.current = { chatId, messageId: assistantMessage.id, controller };
+    dispatch({ type: 'STREAM_START', payload: { chatId, message: assistantMessage } });
+
+    const isCurrent = () => activeStreamRef.current?.messageId === assistantMessage.id;
+    void streamChat(messages, {
+      model: model.trim() || DEFAULT_MODEL,
+      temperature,
+      systemPrompt,
+      signal: controller.signal,
+      onChunk: (content) => {
+        if (!isCurrent()) return;
+        dispatch({
+          type: 'STREAM_CHUNK',
+          payload: { chatId, messageId: assistantMessage.id, content },
+        });
+      },
+      onEnd: () => {
+        if (!isCurrent()) return;
+        activeStreamRef.current = null;
+        dispatch({ type: 'STREAM_END', payload: { chatId, messageId: assistantMessage.id } });
+        scrollToBottom();
+      },
+      onError: (message) => {
+        if (!isCurrent()) return;
+        activeStreamRef.current = null;
+        dispatch({ type: 'SET_ERROR', payload: message });
+      },
+    });
+  }, [dispatch, model, scrollToBottom, stopActiveStream, systemPrompt, temperature]);
 
   const handleNewChat = useCallback(() => {
-    const chat: Chat = {
-      id: crypto.randomUUID?.() ?? `${Date.now()}`,
-      title: 'New chat',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      messages: [],
-    };
-    dispatch({ type: 'CREATE_CHAT', payload: chat });
+    stopActiveStream();
+    dispatch({ type: 'CREATE_CHAT', payload: newChat() });
     setComposerValue('');
-  }, [dispatch]);
+    closeMobileSidebar();
+  }, [closeMobileSidebar, dispatch, stopActiveStream]);
 
   const handleSelect = useCallback((id: string) => {
+    if (id !== activeChatId) stopActiveStream();
     dispatch({ type: 'SELECT_CHAT', payload: id });
-  }, [dispatch]);
+    closeMobileSidebar();
+  }, [activeChatId, closeMobileSidebar, dispatch, stopActiveStream]);
 
   const handleDelete = useCallback((id: string) => {
-    if (window.confirm('Delete this chat? This cannot be undone.')) {
-      dispatch({ type: 'DELETE_CHAT', payload: id });
-    }
-  }, [dispatch]);
+    if (activeStreamRef.current?.chatId === id) stopActiveStream();
+    dispatch({ type: 'DELETE_CHAT', payload: id });
+  }, [dispatch, stopActiveStream]);
 
   const handleRename = useCallback((id: string, title: string) => {
     dispatch({ type: 'RENAME_CHAT', payload: { id, title } });
   }, [dispatch]);
 
-  const handleSend = useCallback(
-    (content: string) => {
-      let chatId = activeChatId;
-      if (!chatId) {
-        const chat: Chat = {
-          id: crypto.randomUUID?.() ?? `${Date.now()}`,
-          title: 'New chat',
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-          messages: [],
-        };
-        dispatch({ type: 'CREATE_CHAT', payload: chat });
-        chatId = chat.id;
-      }
-      const userMessage: Message = {
-        id: crypto.randomUUID?.() ?? `${Date.now()}`,
-        role: 'user',
-        content,
-        timestamp: Date.now(),
-        status: 'done',
-      };
-      dispatch({
-        type: 'ADD_USER_MESSAGE',
-        payload: { chatId: chatId!, message: userMessage },
-      });
-      setComposerValue('');
-      const chat = chats.find((c) => c.id === chatId) ?? { messages: [] };
-      streamAssistant(chatId!, [...(chat.messages ?? []), userMessage]);
-    },
-    [activeChatId, chats, dispatch],
-  );
+  const handleSend = useCallback((rawContent: string) => {
+    const content = rawContent.trim();
+    if (!content || activeStreamRef.current) return;
+    const existing = chats.find((chat) => chat.id === activeChatId);
+    const chat = existing ?? newChat();
+    if (!existing) dispatch({ type: 'CREATE_CHAT', payload: chat });
+    const userMessage: Message = {
+      id: createId(),
+      role: 'user',
+      content,
+      timestamp: Date.now(),
+      status: 'done',
+    };
+    dispatch({ type: 'ADD_USER_MESSAGE', payload: { chatId: chat.id, message: userMessage } });
+    setComposerValue('');
+    streamAssistant(chat.id, [...chat.messages, userMessage]);
+  }, [activeChatId, chats, dispatch, streamAssistant]);
 
-  const handleStop = useCallback(() => {
-    abortRef.current?.abort();
-    dispatch({ type: 'STREAM_ABORT', payload: { chatId: activeChatId ?? '' } });
-  }, [activeChatId, dispatch]);
+  const handleRegenerate = useCallback((messageId: string) => {
+    if (!activeChat) return;
+    const index = activeChat.messages.findIndex((message) =>
+      message.id === messageId && message.role === 'assistant');
+    if (index < 0) return;
+    const messages = activeChat.messages.slice(0, index);
+    if (messages[messages.length - 1]?.role !== 'user') return;
+    dispatch({ type: 'REGENERATE', payload: { chatId: activeChat.id, messageId } });
+    streamAssistant(activeChat.id, messages);
+  }, [activeChat, dispatch, streamAssistant]);
 
-  const handleRegenerate = useCallback(() => {
-    if (!activeChatId) return;
-    dispatch({ type: 'REGENERATE', payload: { chatId: activeChatId } });
-    const chat = chats.find((c) => c.id === activeChatId);
-    const lastUser = chat?.messages.slice().reverse().find((m) => m.role === 'user');
-    if (lastUser) {
-      streamAssistant(activeChatId, chat?.messages ?? []);
-    }
-  }, [activeChatId, chats, dispatch]);
-
-  const handleEdit = useCallback((id: string, content: string) => {
-    if (!activeChatId) return;
+  const handleEdit = useCallback((messageId: string, content: string) => {
+    if (!activeChat) return;
+    const index = activeChat.messages.findIndex((message) =>
+      message.id === messageId && message.role === 'user');
+    if (index < 0) return;
+    const messages = activeChat.messages.slice(0, index + 1);
+    messages[index] = { ...messages[index], content, timestamp: Date.now(), status: 'done' };
     dispatch({
       type: 'EDIT_MESSAGE',
-      payload: { chatId: activeChatId, messageId: id, newContent: content },
+      payload: { chatId: activeChat.id, messageId, newContent: content },
     });
-    setComposerValue(content);
-    const chat = chats.find((c) => c.id === activeChatId);
-    streamAssistant(activeChatId, chat?.messages ?? []);
-  }, [activeChatId, chats, dispatch]);
-
-  const streamAssistant = useCallback(
-    (chatId: string, messages: Message[]) => {
-      if (abortRef.current) abortRef.current.abort();
-      const controller = createAbortController();
-      abortRef.current = controller;
-
-      const assistantMessage: Message = {
-        id: crypto.randomUUID?.() ?? `${Date.now()}-a`,
-        role: 'assistant',
-        content: '',
-        timestamp: Date.now(),
-        status: 'streaming',
-      };
-      dispatch({
-        type: 'STREAM_START',
-        payload: { chatId, message: assistantMessage },
-      });
-
-      streamChat(messages, {
-        temperature,
-        systemPrompt,
-        onChunk: (text) => {
-          dispatch({
-            type: 'STREAM_CHUNK',
-            payload: { chatId, content: text },
-          });
-        },
-        onEnd: () => {
-          dispatch({ type: 'STREAM_END', payload: { chatId } });
-          abortRef.current = null;
-          scrollToBottom();
-        },
-        onError: (msg) => {
-          dispatch({ type: 'SET_ERROR', payload: msg });
-          abortRef.current = null;
-        },
-        signal: controller.signal,
-      });
-    },
-    [dispatch, temperature, systemPrompt, scrollToBottom],
-  );
+    streamAssistant(activeChat.id, messages);
+  }, [activeChat, dispatch, streamAssistant]);
 
   const handleErrorRetry = useCallback(() => {
-    dispatch({ type: 'SET_ERROR', payload: null });
-    if (activeChat) {
-      const lastUser = activeChat.messages.slice().reverse().find((m) => m.role === 'user');
-      if (lastUser) streamAssistant(activeChatId!, activeChat.messages);
+    if (!activeChat) return;
+    const failed = [...activeChat.messages].reverse().find((message) =>
+      message.role === 'assistant' && message.status === 'error');
+    if (failed) {
+      handleRegenerate(failed.id);
+      return;
     }
-  }, [activeChatId, activeChat, dispatch, streamAssistant]);
+    const lastUserIndex = activeChat.messages.map((message) => message.role).lastIndexOf('user');
+    if (lastUserIndex >= 0) {
+      dispatch({ type: 'SET_ERROR', payload: null });
+      streamAssistant(activeChat.id, activeChat.messages.slice(0, lastUserIndex + 1));
+    }
+  }, [activeChat, dispatch, handleRegenerate, streamAssistant]);
+
+  const handleCopy = useCallback((_id: string, content: string) => copyText(content), []);
+  const openSettings = useCallback(() => {
+    closeMobileSidebar();
+    setSettingsOpen(true);
+  }, [closeMobileSidebar]);
 
   useKeyboardShortcuts({
     onNewChat: handleNewChat,
-    onStop: handleStop,
-    onFocusComposer: () => {
-      const el = document.querySelector('textarea');
-      el?.focus();
-    },
+    onStop: isStreaming ? stopActiveStream : undefined,
+    onFocusComposer: () => document.getElementById('message-input')?.focus(),
   });
 
-  const handleThemeChange = useCallback((t: 'light' | 'dark' | 'system') => {
-    dispatch({ type: 'SET_PREFERENCES', payload: { theme: t } });
-  }, [dispatch]);
-
-  const handleToggleSidebar = useCallback(() => {
-    dispatch({ type: 'TOGGLE_SIDEBAR' });
-  }, [dispatch]);
-
-  if (!activeChat) {
-    return (
-      <div className="flex flex-col h-full">
-        <SettingsModal
-          open={settingsOpen}
-          onClose={() => setSettingsOpen(false)}
-          theme={theme}
-          onThemeChange={handleThemeChange}
-          systemPrompt={systemPrompt}
-          onSystemPromptChange={(v) =>
-            dispatch({ type: 'SET_PREFERENCES', payload: { systemPrompt: v } })
-          }
-          temperature={temperature}
-          onTemperatureChange={(v) =>
-            dispatch({ type: 'SET_PREFERENCES', payload: { temperature: v } })
-          }
-        />
-        {isMobile ? (
-          <>
-            <header className="sticky top-0 z-20 h-12 items-center justify-between px-3 border-b border-border bg-surface/95 backdrop-blur">
-              <Button variant="ghost" size="sm" onClick={handleToggleSidebar} aria-label="Open chat history">
-                <Menu className="w-5 h-5" />
-              </Button>
-              <span className="text-sm font-semibold text-text">New chat</span>
-              <Button variant="ghost" size="sm" onClick={() => setSettingsOpen(true)} aria-label="Settings">
-                <Settings className="w-4 h-4" />
-              </Button>
-            </header>
-
-            {sidebarOpen && (
-              <div className="fixed inset-0 z-30 bg-black/40 backdrop-blur-sm" onClick={handleToggleSidebar} />
-            )}
-
-            <Sidebar
-              chats={chats}
-              activeChatId={activeChatId}
-              sidebarOpen={sidebarOpen}
-              onNewChat={handleNewChat}
-              onSelect={handleSelect}
-              onDelete={handleDelete}
-              onRename={handleRename}
-              onOpenSettings={() => setSettingsOpen(true)}
-              onToggle={handleToggleSidebar}
-            />
-
-            <main className="flex-1 flex items-center justify-center px-6">
-              <EmptyState onSelectStarter={handleSend} />
-            </main>
-
-            <Composer
-              value={composerValue}
-              onChange={setComposerValue}
-              onSend={handleSend}
-              onStop={handleStop}
-              disabled={isStreaming}
-              streaming={isStreaming}
-            />
-          </>
-        ) : (
-          <>
-            <div className="flex h-full">
-              <Sidebar
-                chats={chats}
-                activeChatId={activeChatId}
-                sidebarOpen={sidebarOpen}
-                onNewChat={handleNewChat}
-                onSelect={handleSelect}
-                onDelete={handleDelete}
-                onRename={handleRename}
-                onOpenSettings={() => setSettingsOpen(true)}
-                onToggle={handleToggleSidebar}
-              />
-              <main className="flex-1 flex flex-col min-w-0">
-                <header className="h-14 border-b border-border bg-surface/80 backdrop-blur px-6 flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <Button variant="ghost" size="sm" onClick={handleToggleSidebar} aria-label="Toggle sidebar">
-                      <span className="sr-only">Toggle sidebar</span>
-                    </Button>
-                    <h1 className="text-base font-semibold text-text text-balance">New chat</h1>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button variant="ghost" size="sm" onClick={() => setSettingsOpen(true)} aria-label="Settings">
-                      <Settings className="w-4 h-4" />
-                    </Button>
-                  </div>
-                </header>
-
-                <div className="flex-1 flex items-center justify-center px-4 sm:px-6 py-6">
-                  <EmptyState onSelectStarter={handleSend} />
-                </div>
-              </main>
-            </div>
-
-            <Composer
-              value={composerValue}
-              onChange={setComposerValue}
-              onSend={handleSend}
-              onStop={handleStop}
-              disabled={isStreaming}
-              streaming={isStreaming}
-            />
-          </>
-        )}
-      </div>
-    );
-  }
-
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex h-full min-h-0 w-full bg-bg text-text">
+      <a
+        href="#main-content"
+        className="fixed left-3 top-3 z-[60] -translate-y-20 rounded-lg bg-accent-fill px-4 py-2 text-white transition-transform focus:translate-y-0"
+      >
+        Skip to conversation
+      </a>
+      <Sidebar
+        chats={chats}
+        activeChatId={activeChatId}
+        sidebarOpen={sidebarOpen}
+        onNewChat={handleNewChat}
+        onSelect={handleSelect}
+        onDelete={handleDelete}
+        onRename={handleRename}
+        onOpenSettings={openSettings}
+        onToggle={handleToggleSidebar}
+      />
+
+      <div className="flex h-full min-w-0 flex-1 flex-col">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-3 sm:px-5">
+          <div className="flex min-w-0 items-center gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={handleToggleSidebar}
+              aria-label={sidebarOpen ? 'Hide chat history' : 'Open chat history'}
+              aria-expanded={sidebarOpen}
+            >
+              <Menu className="h-5 w-5" aria-hidden="true" />
+            </Button>
+            <h1 className="truncate text-base font-semibold">{activeChat?.title ?? 'New chat'}</h1>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button variant="ghost" size="sm" onClick={handleNewChat} aria-label="New chat">
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">New chat</span>
+            </Button>
+            <Button variant="ghost" size="sm" onClick={openSettings} aria-label="Open settings">
+              <Settings className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          </div>
+        </header>
+
+        <div className="relative min-h-0 flex-1">
+          <main
+            id="main-content"
+            ref={messagesContainerRef}
+            className="h-full overflow-y-auto overscroll-contain px-3 py-4 sm:px-6 sm:py-6"
+            tabIndex={-1}
+          >
+            <div className="mx-auto min-h-full w-full max-w-4xl">
+              {!activeChat || activeChat.messages.length === 0 ? (
+                <EmptyState onSelectStarter={handleSend} />
+              ) : (
+                <div role="log" aria-label="Conversation" aria-live="polite" aria-relevant="additions">
+                  {activeChat.messages.map((message) => (
+                    <MessageBubble
+                      key={message.id}
+                      message={message}
+                      onCopy={handleCopy}
+                      onRegenerate={handleRegenerate}
+                      onEdit={handleEdit}
+                    />
+                  ))}
+                </div>
+              )}
+              {isStreaming && <p className="sr-only" role="status">Generating a response.</p>}
+              {error && (
+                <div role="alert" className="mx-auto mb-4 flex max-w-xl items-start gap-3 rounded-lg border border-error bg-error-bg px-4 py-3 text-sm text-error">
+                  <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+                  <div>
+                    <p className="font-medium">{error}</p>
+                    <Button variant="ghost" size="sm" className="mt-2 border-error text-error" onClick={handleErrorRetry}>
+                      Retry
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </main>
+          <ScrollToBottom visible={userScrolled && Boolean(activeChat?.messages.length)} onClick={scrollToBottom} />
+        </div>
+
+        <footer className="composer-shell shrink-0 border-t border-border bg-bg px-3 pt-3 sm:px-5">
+          <Composer
+            value={composerValue}
+            onChange={setComposerValue}
+            onSend={handleSend}
+            onStop={stopActiveStream}
+            disabled={isStreaming}
+            streaming={isStreaming}
+          />
+        </footer>
+      </div>
+
       <SettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         theme={theme}
-        onThemeChange={handleThemeChange}
+        onThemeChange={(value) => dispatch({ type: 'SET_PREFERENCES', payload: { theme: value } })}
         systemPrompt={systemPrompt}
-        onSystemPromptChange={(v) =>
-          dispatch({ type: 'SET_PREFERENCES', payload: { systemPrompt: v } })
-        }
+        onSystemPromptChange={(value) => dispatch({ type: 'SET_PREFERENCES', payload: { systemPrompt: value } })}
         temperature={temperature}
-        onTemperatureChange={(v) =>
-          dispatch({ type: 'SET_PREFERENCES', payload: { temperature: v } })
-        }
+        onTemperatureChange={(value) => dispatch({ type: 'SET_PREFERENCES', payload: { temperature: value } })}
+        model={model}
+        onModelChange={(value) => dispatch({ type: 'SET_PREFERENCES', payload: { model: value } })}
       />
-
-      {isMobile ? (
-        <>
-          <header className="sticky top-0 z-20 h-12 items-center justify-between px-3 border-b border-border bg-surface/95 backdrop-blur">
-            <Button variant="ghost" size="sm" onClick={handleToggleSidebar} aria-label="Open chat history">
-              <Menu className="w-5 h-5" />
-            </Button>
-            <span className="text-sm font-semibold text-text">{activeChat.title}</span>
-            <Button variant="ghost" size="sm" onClick={() => setSettingsOpen(true)} aria-label="Settings">
-              <Settings className="w-4 h-4" />
-            </Button>
-          </header>
-
-          {sidebarOpen && (
-            <div className="fixed inset-0 z-30 bg-black/40 backdrop-blur-sm" onClick={handleToggleSidebar} />
-          )}
-
-          <Sidebar
-            chats={chats}
-            activeChatId={activeChatId}
-            sidebarOpen={sidebarOpen}
-            onNewChat={handleNewChat}
-            onSelect={handleSelect}
-            onDelete={handleDelete}
-            onRename={handleRename}
-            onOpenSettings={() => setSettingsOpen(true)}
-            onToggle={handleToggleSidebar}
-          />
-
-          <main className="flex-1 overflow-y-auto p-4 sm:p-6">
-            <MessagesList />
-          </main>
-
-          <Composer
-            value={composerValue}
-            onChange={setComposerValue}
-            onSend={handleSend}
-            onStop={handleStop}
-            disabled={isStreaming}
-            streaming={isStreaming}
-          />
-        </>
-      ) : (
-        <>
-          <div className="flex h-full">
-            <Sidebar
-              chats={chats}
-              activeChatId={activeChatId}
-              sidebarOpen={sidebarOpen}
-              onNewChat={handleNewChat}
-              onSelect={handleSelect}
-              onDelete={handleDelete}
-              onRename={handleRename}
-              onOpenSettings={() => setSettingsOpen(true)}
-              onToggle={handleToggleSidebar}
-            />
-            <main className="flex-1 flex flex-col min-w-0">
-              <header className="h-14 border-b border-border bg-surface/80 backdrop-blur px-6 flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <Button variant="ghost" size="sm" onClick={handleToggleSidebar} aria-label="Toggle sidebar">
-                    <span className="sr-only">Toggle sidebar</span>
-                  </Button>
-                  <h1 className="text-base font-semibold text-text text-balance">{activeChat.title}</h1>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Button variant="ghost" size="sm" onClick={() => setSettingsOpen(true)} aria-label="Settings">
-                    <Settings className="w-4 h-4" />
-                  </Button>
-                </div>
-              </header>
-
-              <MessagesList />
-            </main>
-          </div>
-
-          <Composer
-            value={composerValue}
-            onChange={setComposerValue}
-            onSend={handleSend}
-            onStop={handleStop}
-            disabled={isStreaming}
-            streaming={isStreaming}
-          />
-        </>
+      {isStreaming && (
+        <span className="sr-only">
+          <Square className="h-3 w-3" aria-hidden="true" /> Stop is available in the message composer.
+        </span>
       )}
     </div>
   );
-
-  function MessagesList() {
-    const messages = activeChat?.messages ?? [];
-    const hasError = !!error;
-
-    return (
-      <div
-        ref={messagesContainerRef}
-        className="flex-1 overflow-y-auto px-4 sm:px-6 py-6"
-      >
-        {messages.length === 0 && !isStreaming && !hasError ? (
-          <EmptyState onSelectStarter={handleSend} />
-        ) : (
-          <>
-            {messages.map((m) => (
-              <MessageBubble
-                key={m.id}
-                message={m}
-                chatId={activeChatId ?? ''}
-                onCopy={(id, content) => {
-                  navigator.clipboard.writeText(content);
-                }}
-                onRegenerate={handleRegenerate}
-                onEdit={handleEdit}
-              />
-            ))}
-            {hasError && (
-              <div className="flex w-full justify-center mb-4">
-                <div className="flex items-center gap-2 rounded-lg border border-error bg-error-bg px-4 py-3 text-sm text-error">
-                  <span className="w-5 h-5 flex items-center justify-center rounded-full bg-error text-white">
-                    <StopCircle className="w-3 h-3" />
-                  </span>
-                  <div>
-                    <div className="font-medium">{error}</div>
-                    <button
-                      type="button"
-                      onClick={handleErrorRetry}
-                      className="mt-1 text-xs underline underline-offset-4 hover:text-error"
-                    >
-                      Retry
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-            {isStreaming && !hasError && (
-              <div className="h-12" />
-            )}
-            {userScrolled && (
-              <ScrollToBottom visible onClick={scrollToBottom} />
-            )}
-          </>
-        )}
-      </div>
-    );
-  }
 }

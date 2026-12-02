@@ -1,3 +1,4 @@
+import { DEFAULT_MODEL } from '@/constants';
 import type { Message, Role } from '@/types';
 
 export interface ChatOptions {
@@ -11,26 +12,104 @@ export interface ChatOptions {
   maxRetries?: number;
 }
 
-const DEFAULT_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b';
 const DEFAULT_MAX_RETRIES = 3;
+const MAX_RETRY_DELAY = 30_000;
 
 function apiBase(): string {
-  const env = (import.meta as { env?: { VITE_API_URL?: string } }).env;
-  const base = env?.VITE_API_URL;
-  if (typeof base === 'string' && base.length > 0) {
-    return base.replace(/\/+$/, '');
+  const base = import.meta.env.VITE_API_URL;
+  return typeof base === 'string' && base.length > 0 ? base.replace(/\/+$/, '') : '';
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function abortError(): DOMException {
+  return new DOMException('The request was aborted.', 'AbortError');
+}
+
+function isAbort(error: unknown, signal?: AbortSignal): boolean {
+  return signal?.aborted === true || (isRecord(error) && error.name === 'AbortError');
+}
+
+function waitForRetry(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(abortError());
+
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      reject(abortError());
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function responseError(payload: unknown, fallback: string): string {
+  if (typeof payload === 'string' && payload.trim()) return payload;
+  if (!isRecord(payload)) return fallback;
+  if (typeof payload.error === 'string' && payload.error.trim()) return payload.error;
+  if (isRecord(payload.error) && typeof payload.error.message === 'string') {
+    return payload.error.message;
   }
-  return '';
+  if (typeof payload.message === 'string') return payload.message;
+  return fallback;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+async function readHttpError(response: Response): Promise<string> {
+  const fallback = response.statusText || `Request failed (${response.status})`;
+  try {
+    const payload: unknown = await response.json();
+    return responseError(payload, fallback);
+  } catch {
+    return fallback;
+  }
 }
 
-export async function streamChat(
-  messages: Message[],
-  opts: ChatOptions,
-): Promise<void> {
+interface SseEvent {
+  token?: string;
+  error?: string;
+  done: boolean;
+}
+
+function parseSseBlock(block: string): SseEvent {
+  const dataLines: string[] = [];
+  for (const line of block.split(/\r?\n/)) {
+    if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+  }
+  const data = dataLines.join('\n');
+  if (!data) return { done: false };
+  if (data === '[DONE]') return { done: true };
+
+  try {
+    const value: unknown = JSON.parse(data);
+    if (!isRecord(value)) return { done: false };
+    if (typeof value.token === 'string') return { token: value.token, done: false };
+    const serverError = responseError(value, '');
+    if (serverError) return { error: serverError, done: false };
+
+    const choices = value.choices;
+    if (Array.isArray(choices) && isRecord(choices[0])) {
+      const delta = choices[0].delta;
+      if (isRecord(delta) && typeof delta.content === 'string') {
+        return { token: delta.content, done: false };
+      }
+    }
+  } catch {
+    // Comments, keep-alives and non-JSON data are valid SSE and can be ignored.
+  }
+  return { done: false };
+}
+
+function retryDelay(attempt: number): number {
+  return Math.min(1000 * 2 ** attempt, MAX_RETRY_DELAY);
+}
+
+export async function streamChat(messages: Message[], opts: ChatOptions): Promise<void> {
   const {
     model = DEFAULT_MODEL,
     temperature = 0.7,
@@ -39,122 +118,116 @@ export async function streamChat(
     onEnd,
     onError,
     signal,
-    maxRetries = DEFAULT_MAX_RETRIES,
   } = opts;
-
-  const url = `${apiBase()}/api/chat`;
-
+  const maxRetries = Math.max(0, opts.maxRetries ?? DEFAULT_MAX_RETRIES);
   const payload = {
     model,
     temperature,
     stream: true,
     messages: [
-      ...(systemPrompt ? [{ role: 'system' as Role, content: systemPrompt }] : []),
-      ...messages.map((m) => ({ role: m.role, content: m.content })),
+      ...(systemPrompt.trim()
+        ? [{ role: 'system' as Role, content: systemPrompt.trim() }]
+        : []),
+      ...messages.map((message) => ({ role: message.role, content: message.content })),
     ],
   };
 
-  let localController: AbortController | undefined;
-  const ctrlSignal = signal ?? (localController = new AbortController()).signal;
-
-  let lastError: unknown = null;
-
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    let responseStarted = false;
     try {
-      const res = await fetch(url, {
+      if (signal?.aborted) return;
+      const response = await fetch(`${apiBase()}/api/chat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
         body: JSON.stringify(payload),
-        signal: ctrlSignal,
+        signal,
       });
 
-      if (!res.ok) {
-        let msg = `Request failed (${res.status})`;
-        try {
-          const json = await res.json();
-          msg = json?.error?.message ?? json?.error ?? res.statusText;
-        } catch {
-          msg = res.statusText;
-        }
-        if (res.status === 401) {
-          onError('Invalid API key. Configure the API key on the server and retry.');
-          return;
-        } else if (res.status === 429) {
-          if (attempt < maxRetries) {
-            await sleep(Math.min(1000 * 2 ** attempt, 30000));
-            continue;
-          }
-          onError('Rate limit exceeded. Please try again later.');
-          return;
-        } else if (res.status >= 500 && attempt < maxRetries) {
-          await sleep(Math.min(1000 * 2 ** attempt, 30000));
+      if (!response.ok) {
+        const message = await readHttpError(response);
+        const retryable = response.status === 408 || response.status === 429
+          || (response.status >= 500 && response.status !== 503);
+        if (retryable && attempt < maxRetries) {
+          await waitForRetry(retryDelay(attempt), signal);
           continue;
+        }
+        if (response.status === 401 || response.status === 503) {
+          onError('The AI service is not configured. Configure the server API key and retry.');
+        } else if (response.status === 429) {
+          onError('Rate limit exceeded. Please try again later.');
         } else {
-          onError(msg);
-          return;
+          onError(message);
         }
-      }
-
-      if (!res.body) {
-        onError('No response body received.');
         return;
       }
 
-      const stream = res.body.pipeThrough(new TextDecoderStream());
-      const reader = stream.getReader();
+      responseStarted = true;
+      if (!response.body) {
+        onError('The server returned an empty stream.');
+        return;
+      }
+      const contentType = response.headers.get('content-type') ?? '';
+      if (!contentType.toLowerCase().includes('text/event-stream')) {
+        onError('The server did not return an event stream.');
+        return;
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
       let buffer = '';
+      let streamFailed = false;
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += value;
-        let idx;
-        while ((idx = buffer.indexOf('\n\n')) !== -1) {
-          const block = buffer.slice(0, idx);
-          buffer = buffer.slice(idx + 2);
-          parseSseBlock(block, onChunk);
+      const consumeBlock = (block: string): boolean => {
+        const event = parseSseBlock(block);
+        if (event.token) onChunk(event.token);
+        if (event.error) {
+          streamFailed = true;
+          onError(event.error);
+        }
+        return event.done || streamFailed;
+      };
+
+      try {
+        while (!streamFailed) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let separator = /\r?\n\r?\n/.exec(buffer);
+          while (separator) {
+            const block = buffer.slice(0, separator.index);
+            buffer = buffer.slice(separator.index + separator[0].length);
+            if (consumeBlock(block)) {
+              await reader.cancel().catch(() => undefined);
+              if (!streamFailed) onEnd();
+              return;
+            }
+            separator = /\r?\n\r?\n/.exec(buffer);
+          }
+        }
+        buffer += decoder.decode();
+        if (!streamFailed && buffer.trim()) consumeBlock(buffer);
+      } finally {
+        reader.releaseLock();
+      }
+
+      if (!streamFailed) onEnd();
+      return;
+    } catch (error: unknown) {
+      if (isAbort(error, signal)) return;
+      if (!responseStarted && attempt < maxRetries) {
+        try {
+          await waitForRetry(retryDelay(attempt), signal);
+          continue;
+        } catch (retryError: unknown) {
+          if (isAbort(retryError, signal)) return;
         }
       }
-
-      if (buffer.trim()) {
-        parseSseBlock(buffer, onChunk);
-      }
-
-      onEnd();
-      return;
-    } catch (err: any) {
-      lastError = err;
-      if (err?.name === 'AbortError') {
-        return;
-      }
-      if (attempt < maxRetries) {
-        await sleep(Math.min(1000 * 2 ** attempt, 30000));
-        continue;
-      }
-      onError(err?.message ?? 'Network error. Check your connection and retry.');
+      const message = error instanceof Error && error.message
+        ? error.message
+        : 'Network error. Check your connection and retry.';
+      onError(message);
       return;
     }
-  }
-
-  onError(lastError instanceof Error ? lastError.message : 'Request failed after retries.');
-}
-
-function parseSseBlock(block: string, onChunk: (content: string) => void): void {
-  let data = '';
-  for (const line of block.split('\n')) {
-    if (line.startsWith('data: ')) {
-      data += line.slice(6);
-    }
-  }
-  if (!data || data === '[DONE]') return;
-  try {
-    const obj = JSON.parse(data);
-    const delta = obj?.choices?.[0]?.delta?.content;
-    if (typeof delta === 'string' && delta.length > 0) {
-      onChunk(delta);
-    }
-  } catch {
-    // Ignore non-JSON SSE data lines.
   }
 }
 

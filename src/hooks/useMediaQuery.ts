@@ -1,13 +1,18 @@
 import { useEffect, useState } from 'react';
 
 export function useMediaQuery(query: string): boolean {
-  const [value, setValue] = useState(false);
+  const [matches, setMatches] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(query).matches
+      : false);
+
   useEffect(() => {
-    const mq = window.matchMedia(query);
-    setValue(mq.matches);
-    const handler = (e: MediaQueryListEvent) => setValue(e.matches);
-    mq.addEventListener('change', handler);
-    return () => mq.removeEventListener('change', handler);
+    const media = window.matchMedia(query);
+    setMatches(media.matches);
+    const onChange = (event: MediaQueryListEvent) => setMatches(event.matches);
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
   }, [query]);
-  return value;
+
+  return matches;
 }

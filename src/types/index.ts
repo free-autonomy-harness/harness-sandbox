@@ -23,6 +23,7 @@ export interface UserPreferences {
   sidebarOpen: boolean;
   systemPrompt: string;
   temperature: number;
+  model: string;
 }
 
 export interface StorageData {
