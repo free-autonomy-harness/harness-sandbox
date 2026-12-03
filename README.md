@@ -1,7 +1,7 @@
 # AI Chat — sandbox
 
 Web-based AI chat interface with real-time token-by-token streaming, built on the NVIDIA model
-family (`nvidia/nemotron-3-ultra-550b-a55b`). Minimalist dark/light workspace UI, responsive
+family (`nvidia/nemotron-3.5-super-vl-120b-a12b`). Minimalist dark/light workspace UI, responsive
 sidebar/drawer, Markdown + syntax-highlighted code blocks, multi-chat with `localStorage` persistence,
 and abort/retry control.
 
@@ -43,7 +43,7 @@ Copy `.env.example` to `.env` (local only, never commit):
 
 ```
 VITE_API_URL=                      # your API proxy base (default: same-origin /api/chat)
-VITE_DEFAULT_MODEL=nvidia/nemotron-3-ultra-550b-a55b
+VITE_DEFAULT_MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b
 ```
 
 Server-side (your proxy), set `NVIDIA_API_KEY` — never `VITE_*_API_KEY`, never in client code.

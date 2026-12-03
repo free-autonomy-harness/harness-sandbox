@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_MODEL } from '@/constants';
+import { DEFAULT_MODEL, MODELS } from '@/constants';
 import { STORAGE_KEY, STORAGE_VERSION, type Message } from '@/types';
 
 describe('shared contracts', () => {
@@ -16,7 +16,7 @@ describe('shared contracts', () => {
       timestamp: 1,
       status: 'done',
     };
-    expect(DEFAULT_MODEL).toContain('nemotron-3-ultra');
+    expect(MODELS).toContain(DEFAULT_MODEL);
     expect(message.status).toBe('done');
   });
 });
