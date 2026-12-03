@@ -14,6 +14,7 @@ export interface ChatOptions {
 
 const DEFAULT_MAX_RETRIES = 3;
 const MAX_RETRY_DELAY = 30_000;
+const STREAM_TIMEOUT_MS = 30_000;
 
 function apiBase(): string {
   const base = import.meta.env.VITE_API_URL;
@@ -47,6 +48,19 @@ function waitForRetry(ms: number, signal?: AbortSignal): Promise<void> {
     }, ms);
     signal?.addEventListener('abort', onAbort, { once: true });
   });
+}
+
+function combineSignals(...signals: (AbortSignal | undefined)[]): AbortController {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  for (const signal of signals) {
+    if (signal?.aborted) {
+      controller.abort();
+      break;
+    }
+    signal?.addEventListener('abort', abort, { once: true });
+  }
+  return controller;
 }
 
 function responseError(payload: unknown, fallback: string): string {
@@ -134,14 +148,23 @@ export async function streamChat(messages: Message[], opts: ChatOptions): Promis
 
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     let responseStarted = false;
+    let timedOut = false;
+    let timeoutId!: ReturnType<typeof setTimeout>;
     try {
       if (signal?.aborted) return;
+      const timeoutController = new AbortController();
+      timeoutId = setTimeout(() => {
+        timedOut = true;
+        timeoutController.abort();
+      }, STREAM_TIMEOUT_MS);
+      const effectiveSignal = combineSignals(signal, timeoutController.signal);
       const response = await fetch(`${apiBase()}/api/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
         body: JSON.stringify(payload),
-        signal,
+        signal: effectiveSignal.signal,
       });
+      clearTimeout(timeoutId);
 
       if (!response.ok) {
         const message = await readHttpError(response);
@@ -213,6 +236,11 @@ export async function streamChat(messages: Message[], opts: ChatOptions): Promis
       if (!streamFailed) onEnd();
       return;
     } catch (error: unknown) {
+      clearTimeout(timeoutId);
+      if (timedOut) {
+        onError('The request timed out. Please try again.');
+        return;
+      }
       if (isAbort(error, signal)) return;
       if (!responseStarted && attempt < maxRetries) {
         try {

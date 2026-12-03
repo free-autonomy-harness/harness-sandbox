@@ -79,6 +79,7 @@ function serverlessApi(): Plugin {
 }
 
 export default defineConfig({
+  base: '/harness-sandbox/',
   plugins: [react(), serverlessApi()],
   resolve: {
     alias: {
