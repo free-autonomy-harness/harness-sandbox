@@ -93,6 +93,7 @@ Issue закрывается только после `external/verify` success �
 - React-приложение стартует, #root не пустой, интерфейс чата отображается корректно
 - Vite production build проходит с base: '/harness-sandbox/', в HTML нет ссылок на /src/main.tsx
 - Деплой на GitHub Pages отработал, live browser verify против production URL прошёл успешно
-- По данным harness verify нет console/page/network ошибок, все ассеты отдаются со статусом 200
+- Нет console/page/network ошибок, все ассеты отдаются со статусом 200
 - Устаревшая модель nvidia/nemotron-3-ultra-550b-a55b удалена, модель по умолчанию задаётся из актуальной конфигурации
 - В клиентском коде нет секретов, сгенерированные артефакты (node_modules/dist) не попали в патч
+- external verify и post-deploy live smoke пройдены на merge SHA
