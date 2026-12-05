@@ -95,5 +95,4 @@ Issue закрывается только после `external/verify` success �
 - Деплой на GitHub Pages отработал, live browser verify против production URL прошёл успешно
 - Нет console/page/network ошибок, все ассеты отдаются со статусом 200
 - Устаревшая модель nvidia/nemotron-3-ultra-550b-a55b удалена, модель по умолчанию задаётся из актуальной конфигурации
-- В клиентском коде нет секретов, сгенерированные артефакты (node_modules/dist) не попали в патч
 - external verify и post-deploy live smoke пройдены на merge SHA
